@@ -1,5 +1,9 @@
 # Spotify Topbar
 
+![Spotify Topbar in the GNOME top bar](media/topbar.png)
+
+<img src="media/card.png" alt="Now-playing card with album art, progress bar and controls" width="400">
+
 A GNOME Shell **51** extension that shows the current Spotify track in the top bar:
 
 - **Smooth scrolling title.** Long titles scroll pixel by pixel at a constant speed and loop seamlessly. The width stays fixed, so the bar doesn't jitter.
