@@ -34,8 +34,12 @@ welcome-dialog-last-shown-version='999'
 enable-animations=false
 KEY
 
+# Serve album art over HTTP so the download + cache path is exercised.
 ART=$(ls /usr/share/backgrounds/*.jpg 2>/dev/null | head -1)
-ART_URI=${ART:+file://$ART}
+mkdir -p "$T/www"; [ -n "$ART" ] && cp "$ART" "$T/www/art.jpg"
+PORT=$((20000 + RANDOM % 20000))
+python3 -m http.server --bind 127.0.0.1 --directory "$T/www" $PORT > "$T/http.log" 2>&1 & HTTP=$!
+ART_URI=http://127.0.0.1:$PORT/art.jpg
 
 export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache XDG_RUNTIME_DIR=$T/run
 export GSETTINGS_BACKEND=keyfile PROBE_OUT=$T/out GIO_USE_VFS=local NO_AT_BRIDGE=1 G_MESSAGES_DEBUG=all
@@ -69,6 +73,8 @@ else
     kill $BR 2>/dev/null; pkill -f "st-test-bus-$$" 2>/dev/null
 fi
 
+kill $HTTP 2>/dev/null
+
 echo "== probe"
 grep -o '\[probe\].*' "$T/shell.log"
 PROBLEMS=$(grep -E 'JS ERROR|Clutter-WARNING|St-WARNING|CRITICAL|\[spotify-topbar\].*(failed|Could not)' "$T/shell.log")
@@ -77,5 +83,6 @@ echo "== output: $T/out (screenshots), $T/shell.log"
 
 grep -q '\[probe\] DONE' "$T/shell.log" || { echo "FAIL: probe did not finish"; exit 1; }
 grep -q 'after player quit visible=false' "$T/shell.log" || { echo "FAIL: indicator not hidden after player quit"; exit 1; }
+grep -q 'artStyle=background-image: url(".*/cache/spotify-topbar/art/' "$T/shell.log" || { echo "FAIL: album art not downloaded into cache"; exit 1; }
 [ -z "$PROBLEMS" ] || { echo "FAIL: warnings/errors in shell log"; exit 1; }
 echo "PASS"

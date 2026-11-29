@@ -22,6 +22,12 @@ test('no APIs removed or deprecated in GNOME 46–51 are used', () => {
     }
 });
 
+test('shell code uses no synchronous file IO (EGO-X-004)', () => {
+    const SYNC_IO = /GLib\.file_get_contents|GLib\.file_set_contents|GLib\.mkdir_with_parents|\.load_contents\(|\.replace_contents\(|\.query_exists\(|\.enumerate_children\(|\.next_file\(|\.make_directory(_with_parents)?\(|\.delete\(null/;
+    for (const file of JS_FILES.filter(f => f !== 'prefs.js'))
+        assert.doesNotMatch(read(file), SYNC_IO, `${file}: use the async variant`);
+});
+
 test('every schema key is used by the extension or prefs', () => {
     const keys = [...SCHEMA.matchAll(/<key name="([^"]+)"/g)].map(m => m[1]);
     assert.ok(keys.length > 10, 'expected schema keys');

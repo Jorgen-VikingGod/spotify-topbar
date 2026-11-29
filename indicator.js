@@ -28,45 +28,93 @@ const ICON_NAMES = ['spotify-indicator', 'spotify-client', 'spotify', 'com.spoti
 const ART_CACHE_MAX_FILES = 300;
 const VOLUME_STEP = 0.05;
 
-function playerGicon() {
-    // Snap installs keep their icon outside the icon theme.
+// All file IO in the shell process is asynchronous (EGO review guidelines).
+Gio._promisify(Gio.File.prototype, 'load_contents_async');
+Gio._promisify(Gio.File.prototype, 'query_info_async');
+Gio._promisify(Gio.File.prototype, 'enumerate_children_async');
+Gio._promisify(Gio.File.prototype, 'make_directory_async');
+Gio._promisify(Gio.File.prototype, 'delete_async');
+Gio._promisify(Gio.File.prototype, 'replace_contents_bytes_async', 'replace_contents_finish');
+Gio._promisify(Gio.FileEnumerator.prototype, 'next_files_async');
+Gio._promisify(Gio.FileEnumerator.prototype, 'close_async');
+Gio._promisify(Soup.Session.prototype, 'send_and_read_async');
+
+function isCancelled(e) {
+    return e instanceof GLib.Error && e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED);
+}
+
+/** Snap installs keep their icon outside the icon theme; returns null otherwise. */
+async function snapIcon(cancellable) {
     try {
-        const [ok, contents] = GLib.file_get_contents(SNAP_DESKTOP_FILE);
-        if (ok) {
-            const match = new TextDecoder().decode(contents).match(/^Icon=(.+)$/m);
-            if (match)
-                return Gio.icon_new_for_string(match[1].trim());
-        }
+        // Resolves to [contents, etag] (no leading success boolean).
+        const [contents] = await Gio.File.new_for_path(SNAP_DESKTOP_FILE)
+            .load_contents_async(cancellable);
+        const match = new TextDecoder().decode(contents).match(/^Icon=(.+)$/m);
+        return match ? Gio.icon_new_for_string(match[1].trim()) : null;
     } catch {
-        // Not a snap install
+        return null; // not a snap install
     }
-    return new Gio.ThemedIcon({names: ICON_NAMES});
 }
 
 function artCacheDir() {
     return GLib.build_filenamev([GLib.get_user_cache_dir(), 'spotify-topbar', 'art']);
 }
 
-/** Keep the album-art cache bounded: drop the oldest files beyond the limit. */
-function pruneArtCache() {
+async function fileExists(file, cancellable) {
     try {
-        const dir = Gio.File.new_for_path(artCacheDir());
-        if (!dir.query_exists(null))
+        await file.query_info_async('standard::type', Gio.FileQueryInfoFlags.NONE,
+            GLib.PRIORITY_DEFAULT, cancellable);
+        return true;
+    } catch (e) {
+        if (isCancelled(e))
+            throw e;
+        return false;
+    }
+}
+
+/** Async equivalent of mkdir -p. */
+async function ensureDirectory(dir, cancellable) {
+    try {
+        await dir.make_directory_async(GLib.PRIORITY_DEFAULT, cancellable);
+    } catch (e) {
+        if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS))
             return;
-        const enumerator = dir.enumerate_children('standard::name,time::modified',
-            Gio.FileQueryInfoFlags.NONE, null);
+        if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND) || !dir.get_parent())
+            throw e;
+        await ensureDirectory(dir.get_parent(), cancellable);
+        await ensureDirectory(dir, cancellable);
+    }
+}
+
+/** Keep the album-art cache bounded: drop the oldest files beyond the limit. */
+async function pruneArtCache(cancellable) {
+    const dir = Gio.File.new_for_path(artCacheDir());
+    let enumerator;
+    try {
+        enumerator = await dir.enumerate_children_async('standard::name,time::modified',
+            Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_LOW, cancellable);
+    } catch {
+        return; // no cache yet
+    }
+    try {
         const files = [];
-        let info;
-        while ((info = enumerator.next_file(null)))
-            files.push({name: info.get_name(), mtime: info.get_attribute_uint64('time::modified')});
-        enumerator.close(null);
+        for (;;) {
+            // eslint-disable-next-line no-await-in-loop
+            const batch = await enumerator.next_files_async(100, GLib.PRIORITY_LOW, cancellable);
+            if (batch.length === 0)
+                break;
+            for (const info of batch)
+                files.push({name: info.get_name(), mtime: info.get_attribute_uint64('time::modified')});
+        }
+        await enumerator.close_async(GLib.PRIORITY_LOW, null);
         if (files.length <= ART_CACHE_MAX_FILES)
             return;
         files.sort((a, b) => a.mtime - b.mtime);
-        for (const f of files.slice(0, files.length - ART_CACHE_MAX_FILES))
-            dir.get_child(f.name).delete(null);
+        await Promise.all(files.slice(0, files.length - ART_CACHE_MAX_FILES)
+            .map(f => dir.get_child(f.name).delete_async(GLib.PRIORITY_LOW, cancellable)));
     } catch (e) {
-        console.warn(`[spotify-topbar] Could not prune art cache: ${e.message}`);
+        if (!isCancelled(e))
+            console.warn(`[spotify-topbar] Could not prune art cache: ${e.message}`);
     }
 }
 
@@ -80,6 +128,7 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         this._destroyed = false;
         this._artUrl = null;
         this._artCancellable = null;
+        this._ioCancellable = new Gio.Cancellable();
         this._httpSession = null;
         this._positionTimerId = 0;
         this._dragging = false;
@@ -109,7 +158,11 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         this._mpris.connect('changed', (_m, trackChanged) => this._sync(trackChanged));
         this._mpris.connect('seeked', () => this._updatePosition());
 
-        pruneArtCache();
+        pruneArtCache(this._ioCancellable);
+        snapIcon(this._ioCancellable).then(icon => {
+            if (icon && !this._destroyed)
+                this._icon.gicon = icon;
+        });
         this._sync(true);
     }
 
@@ -130,7 +183,7 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
             y_expand: true,
         });
         this._icon = new St.Icon({
-            gicon: playerGicon(),
+            gicon: new Gio.ThemedIcon({names: ICON_NAMES}),
             style_class: 'system-status-icon spotify-topbar-icon',
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -459,44 +512,36 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
             return;
         }
 
-        const name = GLib.compute_checksum_for_string(GLib.ChecksumType.SHA1, url, -1);
-        const file = Gio.File.new_for_path(GLib.build_filenamev([artCacheDir(), name]));
-        if (file.query_exists(null)) {
-            this._setArt(file.get_path());
-            return;
-        }
-
         this._setArt(null);
-        const message = Soup.Message.new('GET', url);
-        if (!message)
-            return;
         const cancellable = new Gio.Cancellable();
         this._artCancellable = cancellable;
-        this._httpSession ??= new Soup.Session({timeout: 15});
-        this._httpSession.send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable, (session, res) => {
-            let bytes;
-            try {
-                bytes = session.send_and_read_finish(res);
-            } catch (e) {
-                if (!cancellable.is_cancelled())
-                    console.warn(`[spotify-topbar] Album art download failed: ${e.message}`);
-                return;
-            }
-            if (this._destroyed || cancellable.is_cancelled() ||
-                message.get_status() !== Soup.Status.OK)
-                return;
-            GLib.mkdir_with_parents(artCacheDir(), 0o755);
-            file.replace_contents_bytes_async(bytes, null, false,
-                Gio.FileCreateFlags.REPLACE_DESTINATION, cancellable, (f, r) => {
-                    try {
-                        f.replace_contents_finish(r);
-                    } catch {
-                        return;
-                    }
-                    if (!this._destroyed && !cancellable.is_cancelled())
-                        this._setArt(f.get_path());
-                });
+        this._loadArt(url, cancellable).catch(e => {
+            if (!isCancelled(e))
+                console.warn(`[spotify-topbar] Album art failed: ${e.message}`);
         });
+    }
+
+    /** Show cached art for url, downloading it into the cache first if needed. */
+    async _loadArt(url, cancellable) {
+        const name = GLib.compute_checksum_for_string(GLib.ChecksumType.SHA1, url, -1);
+        const file = Gio.File.new_for_path(GLib.build_filenamev([artCacheDir(), name]));
+        const stillWanted = () => !this._destroyed && !cancellable.is_cancelled();
+
+        if (!await fileExists(file, cancellable)) {
+            const message = Soup.Message.new('GET', url);
+            if (!message)
+                return;
+            this._httpSession ??= new Soup.Session({timeout: 15});
+            const bytes = await this._httpSession.send_and_read_async(
+                message, GLib.PRIORITY_DEFAULT, cancellable);
+            if (!stillWanted() || message.get_status() !== Soup.Status.OK)
+                return;
+            await ensureDirectory(file.get_parent(), cancellable);
+            await file.replace_contents_bytes_async(bytes, null, false,
+                Gio.FileCreateFlags.REPLACE_DESTINATION, cancellable);
+        }
+        if (stillWanted())
+            this._setArt(file.get_path());
     }
 
     _setArt(path) {
@@ -558,6 +603,7 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         }
         this._artCancellable?.cancel();
         this._artCancellable = null;
+        this._ioCancellable.cancel();
         this._httpSession?.abort();
         this._httpSession = null;
         this._mpris?.destroy();
