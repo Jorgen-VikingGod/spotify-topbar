@@ -1,0 +1,5 @@
+schemas/gschemas.compiled
+*.zip
+*.swp
+.DS_Store
+node_modules/

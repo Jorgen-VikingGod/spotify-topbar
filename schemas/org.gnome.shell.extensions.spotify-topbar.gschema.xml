@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="spotify-topbar">
+  <schema id="org.gnome.shell.extensions.spotify-topbar" path="/org/gnome/shell/extensions/spotify-topbar/">
+    <!-- Placement -->
+    <key name="position" type="i">
+      <range min="0" max="2"/>
+      <default>1</default>
+      <summary>Panel box</summary>
+      <description>0 = left, 1 = center, 2 = right</description>
+    </key>
+    <key name="position-index" type="i">
+      <range min="-1" max="20"/>
+      <default>0</default>
+      <summary>Index inside the panel box</summary>
+      <description>Position of the indicator inside its panel box (-1 = end).</description>
+    </key>
+
+    <!-- Text -->
+    <key name="display-format" type="s">
+      <default>"{artist} — {track}"</default>
+      <summary>Track format</summary>
+      <description>Placeholders: {artist}, {track}, {album}</description>
+    </key>
+    <key name="podcast-format" type="s">
+      <default>"{track}"</default>
+      <summary>Podcast episode format</summary>
+      <description>Placeholders: {artist}, {track}, {album}</description>
+    </key>
+    <key name="max-width" type="i">
+      <range min="60" max="1200"/>
+      <default>260</default>
+      <summary>Maximum title width in pixels</summary>
+    </key>
+
+    <!-- Scrolling -->
+    <key name="scroll-enabled" type="b">
+      <default>true</default>
+      <summary>Scroll titles that do not fit</summary>
+    </key>
+    <key name="scroll-speed" type="i">
+      <range min="5" max="300"/>
+      <default>30</default>
+      <summary>Scroll speed in pixels per second</summary>
+    </key>
+    <key name="scroll-pause-ms" type="i">
+      <range min="0" max="10000"/>
+      <default>1500</default>
+      <summary>Pause at the start of every scroll loop (ms)</summary>
+    </key>
+    <key name="pause-scroll-when-paused" type="b">
+      <default>true</default>
+      <summary>Stop scrolling while playback is paused</summary>
+    </key>
+
+    <!-- Elements -->
+    <key name="show-icon" type="b">
+      <default>true</default>
+      <summary>Show the Spotify icon</summary>
+    </key>
+    <key name="show-inline-controls" type="b">
+      <default>true</default>
+      <summary>Show previous / play-pause / next buttons in the top bar</summary>
+    </key>
+    <key name="show-album-art" type="b">
+      <default>true</default>
+      <summary>Show album art in the now-playing card</summary>
+    </key>
+
+    <!-- Visibility -->
+    <key name="hidden-when-inactive" type="b">
+      <default>true</default>
+      <summary>Hide when no supported player is running</summary>
+    </key>
+    <key name="hidden-when-paused" type="b">
+      <default>false</default>
+      <summary>Hide while playback is paused</summary>
+    </key>
+    <key name="hidden-when-stopped" type="b">
+      <default>true</default>
+      <summary>Hide while playback is stopped</summary>
+    </key>
+  </schema>
+</schemalist>

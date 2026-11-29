@@ -1,0 +1,12 @@
+{
+  "uuid": "spotify-topbar@jorgen-vikinggod.github.com",
+  "name": "Spotify Topbar",
+  "description": "Shows the current Spotify track in the GNOME top bar with a smooth scrolling title, inline playback controls and a now-playing card. Supports the official Spotify client (native, Snap, Flatpak) and ncspot.",
+  "shell-version": [
+    "51"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.spotify-topbar",
+  "gettext-domain": "spotify-topbar",
+  "url": "https://github.com/Jorgen-VikingGod/spotify-topbar",
+  "version-name": "1.0.0"
+}

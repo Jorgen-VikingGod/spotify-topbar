@@ -1,0 +1,174 @@
+/* Spotify Topbar — scoped to .spotify-topbar*, no panel-level overrides so it
+ * works on the default theme and on top of floating/pill top bars. */
+
+/* ── Top bar ─────────────────────────────────────────────────────────── */
+.spotify-topbar-box {
+  spacing: 4px;
+}
+
+.spotify-topbar-info {
+  spacing: 7px;
+  padding: 0 2px;
+}
+
+.spotify-topbar-icon {
+  icon-size: 16px;
+}
+
+.spotify-topbar-marquee {
+  font-weight: 500;
+}
+
+.spotify-topbar-marquee-track {
+  /* gap between the end of the title and its repeated copy */
+  spacing: 48px;
+}
+
+.spotify-topbar-controls {
+  spacing: 1px;
+  margin-left: 2px;
+}
+
+.spotify-topbar-control {
+  padding: 3px;
+  border-radius: 99px;
+  color: inherit;
+  transition-duration: 120ms;
+}
+
+.spotify-topbar-control:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+.spotify-topbar-control:active {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+.spotify-topbar-control:insensitive {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.spotify-topbar-control-icon {
+  icon-size: 14px;
+}
+
+.spotify-topbar-control-play .spotify-topbar-control-icon {
+  icon-size: 16px;
+}
+
+/* ── Now-playing card ────────────────────────────────────────────────── */
+.spotify-topbar-menu {
+  min-width: 320px;
+}
+
+.spotify-topbar-card {
+  padding: 8px 10px 4px;
+}
+
+.spotify-topbar-card-box {
+  spacing: 10px;
+}
+
+.spotify-topbar-card-header {
+  spacing: 14px;
+}
+
+.spotify-topbar-art {
+  width: 84px;
+  height: 84px;
+  border-radius: 12px;
+  background-color: rgba(255, 255, 255, 0.08);
+  background-size: cover;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.spotify-topbar-art-placeholder {
+  icon-size: 32px;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.spotify-topbar-card-texts {
+  spacing: 2px;
+  max-width: 230px;
+}
+
+.spotify-topbar-card-title {
+  font-weight: bold;
+  font-size: 1.1em;
+}
+
+.spotify-topbar-card-artist {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.spotify-topbar-card-album {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 0.9em;
+}
+
+.spotify-topbar-slider {
+  -barlevel-height: 4px;
+  -barlevel-active-background-color: #1db954;
+  -slider-handle-radius: 6px;
+  margin-top: 4px;
+}
+
+.spotify-topbar-card-times {
+  margin-top: 0;
+}
+
+.spotify-topbar-card-time {
+  font-size: 0.85em;
+  font-feature-settings: "tnum";
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.spotify-topbar-card-controls {
+  spacing: 10px;
+  padding-bottom: 4px;
+}
+
+.spotify-topbar-card-button {
+  padding: 8px;
+  border-radius: 99px;
+  color: inherit;
+  transition-duration: 120ms;
+}
+
+.spotify-topbar-card-button .spotify-topbar-control-icon {
+  icon-size: 18px;
+}
+
+.spotify-topbar-card-button:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.spotify-topbar-card-button:active {
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+.spotify-topbar-card-button:insensitive {
+  color: rgba(255, 255, 255, 0.3);
+}
+
+.spotify-topbar-card-toggle:checked {
+  color: #1db954;
+}
+
+.spotify-topbar-card-play {
+  padding: 12px;
+  background-color: #1db954;
+  color: #0b0b0b;
+}
+
+.spotify-topbar-card-play .spotify-topbar-control-icon {
+  icon-size: 20px;
+}
+
+.spotify-topbar-card-play:hover {
+  background-color: #1ed760;
+}
+
+.spotify-topbar-card-play:active {
+  background-color: #169c46;
+}
