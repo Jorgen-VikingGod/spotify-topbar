@@ -15,6 +15,22 @@ A GNOME Shell **51** extension that shows the current Spotify track in the top b
 
 ## Install
 
+### From a release (recommended)
+
+Download `spotify-topbar@jorgen-vikinggod.github.com.shell-extension.zip` from the [latest release](https://github.com/Jorgen-VikingGod/spotify-topbar/releases/latest), then:
+
+```bash
+gnome-extensions install --force spotify-topbar@jorgen-vikinggod.github.com.shell-extension.zip
+```
+
+Log out and back in (on Wayland GNOME Shell only discovers new extensions at login). Then enable it, either from the Extensions app or with:
+
+```bash
+gnome-extensions enable spotify-topbar@jorgen-vikinggod.github.com
+```
+
+### From source
+
 ```bash
 git clone git@github.com:Jorgen-VikingGod/spotify-topbar.git
 cd spotify-topbar
@@ -27,7 +43,7 @@ On Wayland, log out and back in so GNOME Shell discovers the new extension. Then
 gnome-extensions enable spotify-topbar@jorgen-vikinggod.github.com
 ```
 
-To build a zip for distribution, run `make zip`. It produces `spotify-topbar@jorgen-vikinggod.github.com.shell-extension.zip`.
+To build the release zip yourself, run `make zip`. It produces `spotify-topbar@jorgen-vikinggod.github.com.shell-extension.zip`.
 
 ## Preferences
 
