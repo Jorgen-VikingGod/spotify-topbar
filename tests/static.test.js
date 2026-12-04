@@ -55,6 +55,8 @@ test('follows the EGO best practices', () => {
         assert.doesNotMatch(src, /_destroyed\b/, `${file}: no lifecycle guard flags`);
         assert.doesNotMatch(src, /\?\.\(/, `${file}: no optional calls`);
         if (file !== 'prefs.js')
+            assert.doesNotMatch(src, /gi:\/\/\w+\?version=/, `${file}: GNOME Shell already pins library versions`);
+        if (file !== 'prefs.js')
             assert.doesNotMatch(src, /\.connect\('(?!notify::mapped|destroy)|connectSignal\(/, `${file}: use connectObject()`);
     }
     const meta = JSON.parse(read('metadata.json'));

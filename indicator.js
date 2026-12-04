@@ -10,7 +10,7 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
-import Soup from 'gi://Soup?version=3.0';
+import Soup from 'gi://Soup';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -124,7 +124,7 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         this._artUrl = null;
         this._artCancellable = null;
         this._ioCancellable = new Gio.Cancellable();
-        this._httpSession = null;
+        this._httpSession = new Soup.Session({timeout: 15});
         this._positionTimerId = 0;
         this._dragging = false;
         this._updatingSlider = false;
@@ -176,7 +176,7 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         this._artCancellable?.cancel();
         this._artCancellable = null;
         this._ioCancellable.cancel();
-        this._httpSession?.abort();
+        this._httpSession.abort();
         this._httpSession = null;
         this._lastOtherWindow = null;
         this._settings = null;
@@ -530,7 +530,6 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
             const message = Soup.Message.new('GET', url);
             if (!message)
                 return;
-            this._httpSession ??= new Soup.Session({timeout: 15});
             const bytes = await this._httpSession.send_and_read_async(
                 message, GLib.PRIORITY_DEFAULT, cancellable);
             if (message.get_status() !== Soup.Status.OK)
