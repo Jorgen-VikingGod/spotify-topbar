@@ -9,8 +9,8 @@ import St from 'gi://St';
 
 export const MarqueeLabel = GObject.registerClass(
 class SpotifyTopbarMarqueeLabel extends St.Widget {
-    _init() {
-        super._init({
+    constructor() {
+        super({
             style_class: 'spotify-topbar-marquee',
             clip_to_allocation: true,
             y_expand: true,
@@ -39,7 +39,9 @@ class SpotifyTopbarMarqueeLabel extends St.Widget {
         this.add_child(this._track);
 
         this.connect('notify::mapped', () => this._queueRestart());
-        this.connect('destroy', () => this._teardown());
+        // Children are destroyed from C, so a JS destroy() override would not
+        // run when the indicator goes away; use the signal instead.
+        this.connect('destroy', () => this._onDestroy());
     }
 
     _makeLabel() {
@@ -54,7 +56,6 @@ class SpotifyTopbarMarqueeLabel extends St.Widget {
     }
 
     setText(text) {
-        text = text ?? '';
         if (text === this._text)
             return;
         this._text = text;
@@ -66,28 +67,16 @@ class SpotifyTopbarMarqueeLabel extends St.Widget {
     }
 
     configure({maxWidth, speed, pauseMs, enabled}) {
-        let changed = false;
-        if (maxWidth !== undefined && maxWidth !== this._maxWidth) {
-            this._maxWidth = maxWidth;
-            changed = true;
-        }
-        if (speed !== undefined && speed !== this._speed) {
-            this._speed = speed;
-            changed = true;
-        }
-        if (pauseMs !== undefined && pauseMs !== this._pauseMs) {
-            this._pauseMs = pauseMs;
-            changed = true;
-        }
-        if (enabled !== undefined && enabled !== this._enabled) {
-            this._enabled = enabled;
-            changed = true;
-        }
-        if (changed) {
-            this._stop();
-            this.queue_relayout();
-            this._queueRestart();
-        }
+        if (maxWidth === this._maxWidth && speed === this._speed &&
+            pauseMs === this._pauseMs && enabled === this._enabled)
+            return;
+        this._maxWidth = maxWidth;
+        this._speed = speed;
+        this._pauseMs = pauseMs;
+        this._enabled = enabled;
+        this._stop();
+        this.queue_relayout();
+        this._queueRestart();
     }
 
     /** Pause/resume scrolling (e.g. while playback is paused). */
@@ -184,36 +173,38 @@ class SpotifyTopbarMarqueeLabel extends St.Widget {
         // A raw Clutter.Timeline (not actor.ease) so the marquee keeps moving
         // even when desktop animations are disabled.
         const duration = Math.max(1, Math.round(this._distance / Math.max(this._speed, 1) * 1000));
-        const timeline = new Clutter.Timeline({actor: this, duration});
-        timeline.connect('new-frame', tl => {
-            this._track.translation_x = -this._distance * tl.get_progress();
-        });
-        timeline.connect('completed', () => {
-            if (this._timeline !== timeline)
-                return;
-            this._timeline = null;
-            this._track.translation_x = 0;
-            this._schedulePause();
-        });
-        this._timeline = timeline;
-        timeline.start();
+        this._timeline = new Clutter.Timeline({actor: this, duration});
+        this._timeline.connectObject(
+            'new-frame', timeline => {
+                this._track.translation_x = -this._distance * timeline.get_progress();
+            },
+            'completed', () => {
+                this._stopTimeline();
+                this._schedulePause();
+            },
+            this);
+        this._timeline.start();
+    }
+
+    _stopTimeline() {
+        if (!this._timeline)
+            return;
+        this._timeline.disconnectObject(this);
+        this._timeline.stop();
+        this._timeline = null;
+        this._track.translation_x = 0;
     }
 
     _stop() {
-        if (this._timeline) {
-            const timeline = this._timeline;
-            this._timeline = null;
-            timeline.stop();
-        }
+        this._stopTimeline();
         if (this._pauseId) {
             GLib.Source.remove(this._pauseId);
             this._pauseId = 0;
         }
-        this._track.translation_x = 0;
         this._setScrolling(false);
     }
 
-    _teardown() {
+    _onDestroy() {
         if (this._restartId) {
             GLib.Source.remove(this._restartId);
             this._restartId = 0;

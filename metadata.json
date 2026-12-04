@@ -6,7 +6,6 @@
     "51"
   ],
   "settings-schema": "org.gnome.shell.extensions.spotify-topbar",
-  "gettext-domain": "spotify-topbar",
   "url": "https://github.com/Jorgen-VikingGod/spotify-topbar",
-  "version-name": "1.0.1"
+  "version-name": "1.0.2"
 }

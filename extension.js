@@ -12,26 +12,24 @@ const BOXES = ['left', 'center', 'right'];
 export default class SpotifyTopbarExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
-        this._settingsIds = [
-            this._settings.connect('changed::position', () => this._addIndicator()),
-            this._settings.connect('changed::position-index', () => this._addIndicator()),
-        ];
+        this._settings.connectObject(
+            'changed::position', () => this._addIndicator(),
+            'changed::position-index', () => this._addIndicator(),
+            this);
         this._addIndicator();
     }
 
     disable() {
-        for (const id of this._settingsIds ?? [])
-            this._settings.disconnect(id);
-        this._settingsIds = null;
-        this._indicator?.destroy();
-        this._indicator = null;
+        this._settings.disconnectObject(this);
         this._settings = null;
+        this._indicator.destroy();
+        this._indicator = null;
     }
 
     /** (Re)create the indicator in the configured panel box and index. */
     _addIndicator() {
         this._indicator?.destroy();
-        this._indicator = new SpotifyIndicator(this);
+        this._indicator = new SpotifyIndicator(this._settings);
         const box = BOXES[this._settings.get_int('position')] ?? 'center';
         Main.panel.addToStatusArea(this.uuid, this._indicator,
             this._settings.get_int('position-index'), box);

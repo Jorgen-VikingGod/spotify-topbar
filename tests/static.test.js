@@ -44,8 +44,21 @@ test('prefs group titles escape ampersands for Pango markup', () => {
 
 test('indicator only lets the info area toggle the menu', () => {
     const src = read('indicator.js');
-    assert.match(src, /_clickGesture\?\.set_enabled\(false\)/);
+    assert.match(src, /_clickGesture\.set_enabled\(false\)/);
     assert.match(src, /new Clutter\.ClickGesture\(\)/);
+});
+
+test('follows the EGO best practices', () => {
+    for (const file of JS_FILES) {
+        const src = read(file);
+        assert.doesNotMatch(src, /\b_init\(/, `${file}: use constructor() for GObject classes`);
+        assert.doesNotMatch(src, /_destroyed\b/, `${file}: no lifecycle guard flags`);
+        assert.doesNotMatch(src, /\?\.\(/, `${file}: no optional calls`);
+        if (file !== 'prefs.js')
+            assert.doesNotMatch(src, /\.connect\('(?!notify::mapped|destroy)|connectSignal\(/, `${file}: use connectObject()`);
+    }
+    const meta = JSON.parse(read('metadata.json'));
+    assert.ok(!('gettext-domain' in meta), 'metadata: gettext is not used');
 });
 
 test('stylesheet does not override #panel', () => {

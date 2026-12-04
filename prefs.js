@@ -9,7 +9,7 @@ import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/ex
 export default class SpotifyTopbarPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
-        window._settings = settings; // keep alive for the window's lifetime
+        window._settings = settings;
         window.set_default_size(560, 760);
 
         const page = new Adw.PreferencesPage({
@@ -38,11 +38,12 @@ export default class SpotifyTopbarPreferences extends ExtensionPreferences {
             const row = new Adw.EntryRow({title, show_apply_button: true});
             row.text = settings.get_string(key);
             row.connect('apply', () => settings.set_string(key, row.text));
-            settings.connect(`changed::${key}`, () => {
+            const changedId = settings.connect(`changed::${key}`, () => {
                 const value = settings.get_string(key);
                 if (row.text !== value)
                     row.text = value;
             });
+            window.connect('close-request', () => settings.disconnect(changedId));
             group.add(row);
             return row;
         };
@@ -53,15 +54,8 @@ export default class SpotifyTopbarPreferences extends ExtensionPreferences {
         const boxRow = new Adw.ComboRow({
             title: 'Panel area',
             model: Gtk.StringList.new(['Left', 'Center', 'Right']),
-            selected: settings.get_int('position'),
         });
-        boxRow.connect('notify::selected', () => {
-            if (settings.get_int('position') !== boxRow.selected)
-                settings.set_int('position', boxRow.selected);
-        });
-        settings.connect('changed::position', () => {
-            boxRow.selected = settings.get_int('position');
-        });
+        settings.bind('position', boxRow, 'selected', Gio.SettingsBindFlags.DEFAULT);
         position.add(boxRow);
         spinRow(position, 'position-index', 'Index in area', 'Order inside the panel area (-1 = last)', -1, 20, 1);
 

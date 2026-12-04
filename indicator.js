@@ -28,9 +28,7 @@ const ICON_NAMES = ['spotify-indicator', 'spotify-client', 'spotify', 'com.spoti
 const ART_CACHE_MAX_FILES = 300;
 const VOLUME_STEP = 0.05;
 
-// All file IO in the shell process is asynchronous (EGO review guidelines).
 Gio._promisify(Gio.File.prototype, 'load_contents_async');
-Gio._promisify(Gio.File.prototype, 'query_info_async');
 Gio._promisify(Gio.File.prototype, 'enumerate_children_async');
 Gio._promisify(Gio.File.prototype, 'make_directory_async');
 Gio._promisify(Gio.File.prototype, 'delete_async');
@@ -46,13 +44,12 @@ function isCancelled(e) {
 /** Snap installs keep their icon outside the icon theme; returns null otherwise. */
 async function snapIcon(cancellable) {
     try {
-        // Resolves to [contents, etag] (no leading success boolean).
         const [contents] = await Gio.File.new_for_path(SNAP_DESKTOP_FILE)
             .load_contents_async(cancellable);
         const match = new TextDecoder().decode(contents).match(/^Icon=(.+)$/m);
         return match ? Gio.icon_new_for_string(match[1].trim()) : null;
     } catch {
-        return null; // not a snap install
+        return null;
     }
 }
 
@@ -77,9 +74,9 @@ async function ensureDirectory(dir, cancellable) {
     try {
         await dir.make_directory_async(GLib.PRIORITY_DEFAULT, cancellable);
     } catch (e) {
-        if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS))
+        if (e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.EXISTS))
             return;
-        if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND) || !dir.get_parent())
+        if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND) || !dir.get_parent())
             throw e;
         await ensureDirectory(dir.get_parent(), cancellable);
         await ensureDirectory(dir, cancellable);
@@ -94,12 +91,11 @@ async function pruneArtCache(cancellable) {
         enumerator = await dir.enumerate_children_async('standard::name,time::modified',
             Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_LOW, cancellable);
     } catch {
-        return; // no cache yet
+        return;
     }
     try {
         const files = [];
         for (;;) {
-            // eslint-disable-next-line no-await-in-loop
             const batch = await enumerator.next_files_async(100, GLib.PRIORITY_LOW, cancellable);
             if (batch.length === 0)
                 break;
@@ -120,12 +116,11 @@ async function pruneArtCache(cancellable) {
 
 export const SpotifyIndicator = GObject.registerClass(
 class SpotifyTopbarIndicator extends PanelMenu.Button {
-    _init(extension) {
-        super._init(0.5, 'Spotify Topbar', false);
+    constructor(settings) {
+        super(0.5, 'Spotify Topbar', false);
 
-        this._settings = extension.getSettings();
+        this._settings = settings;
         this._state = {active: false};
-        this._destroyed = false;
         this._artUrl = null;
         this._artCancellable = null;
         this._ioCancellable = new Gio.Cancellable();
@@ -141,32 +136,52 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         // ClickGesture on the whole button, which would steal clicks from
         // the inline controls. Disable it and only let the info area
         // (icon + title) toggle the menu.
-        this._clickGesture?.set_enabled(false);
+        this._clickGesture.set_enabled(false);
 
         this._buildPanel();
         this._buildMenu();
 
-        this._settingsChangedId = this._settings.connect('changed', (_s, key) => {
+        this._settings.connectObject('changed', (_settings, key) => {
+            // The extension re-creates the indicator when the position changes.
             if (key === 'position' || key === 'position-index')
-                return; // handled by the extension (re-adds the indicator)
+                return;
             if (key === 'show-album-art')
                 this._artUrl = null;
             this._sync(false);
-        });
+        }, this);
 
         this._mpris = new MprisClient();
-        this._mpris.connect('changed', (_m, trackChanged) => this._sync(trackChanged));
-        this._mpris.connect('seeked', () => this._updatePosition());
+        this._mpris.connectObject(
+            'changed', (_mpris, trackChanged) => this._sync(trackChanged),
+            'seeked', () => this._updatePosition(),
+            this);
 
         pruneArtCache(this._ioCancellable);
         snapIcon(this._ioCancellable).then(icon => {
-            if (icon && !this._destroyed)
+            if (icon)
                 this._icon.gicon = icon;
         });
         this._sync(true);
     }
 
-    // ── UI construction ──────────────────────────────────────────────────────
+    destroy() {
+        if (this._positionTimerId) {
+            GLib.Source.remove(this._positionTimerId);
+            this._positionTimerId = 0;
+        }
+        this._settings.disconnectObject(this);
+        this._mpris.disconnectObject(this);
+        this._mpris.destroy();
+        this._mpris = null;
+        this._artCancellable?.cancel();
+        this._artCancellable = null;
+        this._ioCancellable.cancel();
+        this._httpSession?.abort();
+        this._httpSession = null;
+        this._lastOtherWindow = null;
+        this._settings = null;
+        super.destroy();
+    }
 
     _buildPanel() {
         this._box = new St.BoxLayout({
@@ -194,20 +209,15 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         // Left click: menu, middle: play/pause, right: raise the player.
         const infoClick = new Clutter.ClickGesture();
         infoClick.set_recognize_on_press(true);
-        infoClick.connect('recognize', gesture => {
-            let button = Clutter.BUTTON_PRIMARY;
-            try {
-                button = gesture.get_button() || Clutter.BUTTON_PRIMARY;
-            } catch {
-                // Touch events have no button
-            }
+        infoClick.connectObject('recognize', gesture => {
+            const button = gesture.get_button();
             if (button === Clutter.BUTTON_MIDDLE)
                 this._mpris.playPause();
             else if (button === Clutter.BUTTON_SECONDARY)
                 this._showPlayer();
             else
-                this.menu?.toggle();
-        });
+                this.menu.toggle();
+        }, this);
         this._info.add_action(infoClick);
 
         this._controls = new St.BoxLayout({
@@ -233,9 +243,9 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
             flags: Clutter.ScrollControllerFlags.DISCRETE |
                 Clutter.ScrollControllerFlags.SCROLL_VERTICAL,
         });
-        scroll.connect('scroll', (_c, _sprite, _source, _dx, dy) => {
+        scroll.connectObject('scroll', (_controller, _sprite, _source, _dx, dy) => {
             this._mpris.changeVolume(-dy * VOLUME_STEP);
-        });
+        }, this);
         this.add_action(scroll);
     }
 
@@ -247,7 +257,7 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
             y_align: Clutter.ActorAlign.CENTER,
             child: new St.Icon({icon_name: iconName, style_class: 'spotify-topbar-control-icon'}),
         });
-        button.connect('clicked', callback);
+        button.connectObject('clicked', callback, this);
         return button;
     }
 
@@ -269,7 +279,6 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
             style_class: 'spotify-topbar-card-box',
         });
 
-        // Header: art + text
         const header = new St.BoxLayout({style_class: 'spotify-topbar-card-header', x_expand: true});
         this._artPlaceholder = new St.Icon({
             icon_name: 'audio-x-generic-symbolic',
@@ -297,24 +306,26 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         header.add_child(texts);
         card.add_child(header);
 
-        // Progress
         this._slider = new Slider(0);
         this._slider.add_style_class_name('spotify-topbar-slider');
         this._slider.accessible_name = 'Playback position';
-        this._slider.connect('drag-begin', () => {
-            this._dragging = true;
-        });
-        this._slider.connect('drag-end', () => {
-            this._dragging = false;
-            this._seekToSlider();
-        });
-        this._slider.connect('notify::value', () => {
-            if (this._updatingSlider)
-                return;
-            this._elapsedLabel.text = formatTime(this._slider.value * (this._state.length || 0));
-            if (!this._dragging)
-                this._seekToSlider(); // keyboard / scroll steps
-        });
+        this._slider.connectObject(
+            'drag-begin', () => {
+                this._dragging = true;
+            },
+            'drag-end', () => {
+                this._dragging = false;
+                this._seekToSlider();
+            },
+            'notify::value', () => {
+                if (this._updatingSlider)
+                    return;
+                this._elapsedLabel.text = formatTime(this._slider.value * (this._state.length || 0));
+                // Keyboard and scroll steps seek right away; drags seek on release.
+                if (!this._dragging)
+                    this._seekToSlider();
+            },
+            this);
         card.add_child(this._slider);
 
         const times = new St.BoxLayout({style_class: 'spotify-topbar-card-times', x_expand: true});
@@ -329,7 +340,6 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         times.add_child(this._totalLabel);
         card.add_child(times);
 
-        // Controls
         const controls = new St.BoxLayout({
             style_class: 'spotify-topbar-card-controls',
             x_expand: true,
@@ -354,10 +364,10 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         const openItem = new PopupMenu.PopupMenuItem('Open Spotify');
-        openItem.connect('activate', () => this._showPlayer());
+        openItem.connectObject('activate', () => this._showPlayer(), this);
         this.menu.addMenuItem(openItem);
 
-        this.menu.connect('open-state-changed', (_menu, open) => this._onMenuOpenChanged(open));
+        this.menu.connectObject('open-state-changed', (_menu, open) => this._onMenuOpenChanged(open), this);
     }
 
     _makeCardLabel(styleClass) {
@@ -365,8 +375,6 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         return label;
     }
-
-    // ── State sync ───────────────────────────────────────────────────────────
 
     _formatText(state) {
         if (state.trackType === 'ad')
@@ -378,8 +386,6 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
     }
 
     _sync(trackChanged) {
-        if (this._destroyed)
-            return;
         const s = this._settings;
         const state = this._mpris.getState();
         this._state = state;
@@ -397,7 +403,6 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
             visible = !s.get_boolean('hidden-when-stopped');
         this.visible = visible;
 
-        // Panel
         let text = state.active && (state.title || state.trackType === 'ad') ? this._formatText(state) : '';
         if (!text && !s.get_boolean('show-icon'))
             text = 'Spotify';
@@ -419,7 +424,6 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         this._prevBtn.reactive = Boolean(state.canGoPrevious);
         this._nextBtn.reactive = Boolean(state.canGoNext);
 
-        // Card
         this._titleLabel.text = state.active ? state.title || 'Nothing playing' : 'Spotify is not running';
         this._artistLabel.text = state.active ? state.artist : '';
         this._albumLabel.text = state.active ? state.album : '';
@@ -445,8 +449,6 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
             this._updatePosition();
     }
 
-    // ── Progress ─────────────────────────────────────────────────────────────
-
     _onMenuOpenChanged(open) {
         if (this._positionTimerId) {
             GLib.Source.remove(this._positionTimerId);
@@ -469,7 +471,7 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
             return;
         }
         const position = await this._mpris.getPosition();
-        if (this._destroyed || position === null || this._dragging || state !== this._state)
+        if (position === null || this._dragging || state !== this._state)
             return;
         this._setSlider(position / state.length);
         this._elapsedLabel.text = formatTime(position);
@@ -487,8 +489,6 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
             return;
         this._mpris.setPosition(state.trackId, this._slider.value * state.length);
     }
-
-    // ── Album art ────────────────────────────────────────────────────────────
 
     _updateArt(url) {
         if (!this._settings.get_boolean('show-album-art'))
@@ -525,7 +525,6 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
     async _loadArt(url, cancellable) {
         const name = GLib.compute_checksum_for_string(GLib.ChecksumType.SHA1, url, -1);
         const file = Gio.File.new_for_path(GLib.build_filenamev([artCacheDir(), name]));
-        const stillWanted = () => !this._destroyed && !cancellable.is_cancelled();
 
         if (!await fileExists(file, cancellable)) {
             const message = Soup.Message.new('GET', url);
@@ -534,13 +533,13 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
             this._httpSession ??= new Soup.Session({timeout: 15});
             const bytes = await this._httpSession.send_and_read_async(
                 message, GLib.PRIORITY_DEFAULT, cancellable);
-            if (!stillWanted() || message.get_status() !== Soup.Status.OK)
+            if (message.get_status() !== Soup.Status.OK)
                 return;
             await ensureDirectory(file.get_parent(), cancellable);
             await file.replace_contents_bytes_async(bytes, null, false,
                 Gio.FileCreateFlags.REPLACE_DESTINATION, cancellable);
         }
-        if (stillWanted())
+        if (!cancellable.is_cancelled())
             this._setArt(file.get_path());
     }
 
@@ -554,14 +553,11 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         }
     }
 
-    // ── Player window ────────────────────────────────────────────────────────
-
     /** Raise Spotify; if it is already focused, go back to the previous window. */
     _showPlayer() {
         this.menu.close();
         const windows = global.get_window_actors()
-            .map(actor => actor.get_meta_window?.())
-            .filter(Boolean);
+            .map(actor => actor.get_meta_window());
         const isSpotify = w =>
             (w.get_wm_class() ?? '').toLowerCase() === 'spotify' ||
             (w.get_wm_class_instance() ?? '').toLowerCase() === 'spotify';
@@ -589,27 +585,4 @@ class SpotifyTopbarIndicator extends PanelMenu.Button {
         }
     }
 
-    // ── Teardown ─────────────────────────────────────────────────────────────
-
-    _onDestroy() {
-        this._destroyed = true;
-        if (this._positionTimerId) {
-            GLib.Source.remove(this._positionTimerId);
-            this._positionTimerId = 0;
-        }
-        if (this._settingsChangedId) {
-            this._settings.disconnect(this._settingsChangedId);
-            this._settingsChangedId = 0;
-        }
-        this._artCancellable?.cancel();
-        this._artCancellable = null;
-        this._ioCancellable.cancel();
-        this._httpSession?.abort();
-        this._httpSession = null;
-        this._mpris?.destroy();
-        this._mpris = null;
-        this._lastOtherWindow = null;
-        this._settings = null;
-        super._onDestroy();
-    }
 });

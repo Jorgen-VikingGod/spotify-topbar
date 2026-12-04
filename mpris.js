@@ -82,68 +82,44 @@ function metadataComplete(meta) {
 /**
  * Signals:
  *   'changed' (trackChanged: boolean)
- *   'seeked'  (positionUs: number)
+ *   'seeked'
  */
 export class MprisClient extends EventEmitter {
     constructor() {
         super();
-        this._destroyed = false;
-        this._cancellable = new Gio.Cancellable();
-        this._sources = new Set();
         this._seq = 0;
-        this._bindGen = 0;
         this._active = null;
         this._proxy = null;
-        this._propsChangedId = 0;
-        this._seekedId = 0;
+        this._cancellable = null;
+        this._metadataRetryId = 0;
 
-        this._clients = SUPPORTED_CLIENTS.map(c => ({...c, online: false, seq: 0, watchId: 0}));
-        for (const client of this._clients) {
-            client.watchId = Gio.bus_watch_name(
-                Gio.BusType.SESSION,
-                client.busName,
-                Gio.BusNameWatcherFlags.NONE,
-                () => this._onClientAppeared(client),
-                () => this._onClientVanished(client));
-        }
+        this._clients = SUPPORTED_CLIENTS.map(c => ({...c, online: false, seq: 0}));
+        this._watchIds = this._clients.map(client => Gio.bus_watch_name(
+            Gio.BusType.SESSION,
+            client.busName,
+            Gio.BusNameWatcherFlags.NONE,
+            () => this._onClientAppeared(client),
+            () => this._onClientVanished(client)));
     }
 
     destroy() {
-        this._destroyed = true;
-        this._cancellable.cancel();
-        for (const client of this._clients) {
-            if (client.watchId)
-                Gio.bus_unwatch_name(client.watchId);
-            client.watchId = 0;
-        }
+        for (const id of this._watchIds)
+            Gio.bus_unwatch_name(id);
+        this._watchIds = [];
         this._unbind();
-        for (const id of this._sources)
-            GLib.Source.remove(id);
-        this._sources.clear();
         this.disconnectAll();
     }
 
-    // ── Client tracking ──────────────────────────────────────────────────────
-
     _onClientAppeared(client) {
-        if (this._destroyed)
-            return;
-        console.log(`[spotify-topbar] ${client.name} appeared on D-Bus`);
         client.online = true;
         client.seq = ++this._seq;
         this._bind(client);
     }
 
     _onClientVanished(client) {
-        if (this._destroyed)
-            return;
-        const wasOnline = client.online;
         client.online = false;
-        if (this._active !== client) {
+        if (this._active !== client)
             return;
-        }
-        if (wasOnline)
-            console.log(`[spotify-topbar] ${client.name} vanished from D-Bus`);
         this._unbind();
         const fallback = this._clients
             .filter(c => c.online)
@@ -154,102 +130,101 @@ export class MprisClient extends EventEmitter {
             this.emit('changed', true);
     }
 
-    _bind(client) {
+    async _bind(client) {
         this._unbind();
         this._active = client;
-        const gen = this._bindGen;
+        const cancellable = new Gio.Cancellable();
+        this._cancellable = cancellable;
 
-        new PlayerProxy(Gio.DBus.session, client.busName, MPRIS_PATH, (proxy, error) => {
-            if (this._destroyed || gen !== this._bindGen)
-                return;
-            if (error) {
-                if (!error.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
-                    console.error(`[spotify-topbar] Could not create proxy for ${client.name}: ${error.message}`);
-                return;
-            }
+        let proxy;
+        try {
+            proxy = await PlayerProxy.newAsync(Gio.DBus.session, client.busName, MPRIS_PATH,
+                cancellable, Gio.DBusProxyFlags.GET_INVALIDATED_PROPERTIES);
+        } catch (e) {
+            if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                console.error(`[spotify-topbar] Could not create proxy for ${client.name}: ${e.message}`);
+            return;
+        }
+        if (cancellable.is_cancelled())
+            return;
 
-            this._proxy = proxy;
-            this._propsChangedId = proxy.connect('g-properties-changed', (_p, changed) => {
-                const props = changed.deepUnpack();
-                const trackChanged = 'Metadata' in props;
+        this._proxy = proxy;
+        proxy.connectObject(
+            'g-properties-changed', (_proxy, changed) => {
+                const trackChanged = 'Metadata' in changed.deepUnpack();
                 if (trackChanged && !metadataComplete(proxy.Metadata))
-                    this._refreshMetadata(gen, 1);
+                    this._refreshMetadata(1);
                 this.emit('changed', trackChanged);
-            });
-            this._seekedId = proxy.connectSignal('Seeked', (_p, _sender, [position]) => {
-                this.emit('seeked', Number(position));
-            });
+            },
+            'g-signal', (_proxy, _sender, signalName) => {
+                if (signalName === 'Seeked')
+                    this.emit('seeked');
+            },
+            this);
 
-            // The property cache can be filled with incomplete metadata right
-            // after the client appears; re-query it a few times if so.
-            if (!metadataComplete(proxy.Metadata))
-                this._refreshMetadata(gen, 1);
-            this.emit('changed', true);
-        }, this._cancellable, Gio.DBusProxyFlags.GET_INVALIDATED_PROPERTIES);
+        // Right after the player appears its property cache can hold
+        // incomplete metadata; re-query it a few times if so.
+        if (!metadataComplete(proxy.Metadata))
+            this._refreshMetadata(1);
+        this.emit('changed', true);
     }
 
     _unbind() {
-        this._bindGen++;
-        if (this._proxy) {
-            if (this._propsChangedId)
-                this._proxy.disconnect(this._propsChangedId);
-            if (this._seekedId)
-                this._proxy.disconnectSignal(this._seekedId);
+        if (this._metadataRetryId) {
+            GLib.Source.remove(this._metadataRetryId);
+            this._metadataRetryId = 0;
         }
-        this._propsChangedId = 0;
-        this._seekedId = 0;
+        this._cancellable?.cancel();
+        this._cancellable = null;
+        this._proxy?.disconnectObject(this);
         this._proxy = null;
         this._active = null;
     }
 
-    /** Explicitly query Metadata via GetAll, bypassing the proxy cache. */
-    _refreshMetadata(gen, attempt) {
-        const client = this._active;
-        if (!client)
-            return;
-        Gio.DBus.session.call(
-            client.busName, MPRIS_PATH, PROPS_IFACE, 'GetAll',
-            new GLib.Variant('(s)', [PLAYER_IFACE]),
-            new GLib.VariantType('(a{sv})'),
-            Gio.DBusCallFlags.NONE, -1, this._cancellable,
-            (conn, res) => {
-                let metadata = null;
-                try {
-                    const reply = conn.call_finish(res);
-                    metadata = reply.get_child_value(0).lookup_value('Metadata', null);
-                } catch (e) {
-                    if (this._destroyed)
-                        return;
-                    console.warn(`[spotify-topbar] Metadata query failed: ${e.message}`);
-                }
-                if (this._destroyed || gen !== this._bindGen || !this._proxy)
-                    return;
-
-                if (metadata && metadataComplete(metadata.deepUnpack())) {
-                    this._proxy.set_cached_property('Metadata', metadata);
-                    this.emit('changed', true);
-                    return;
-                }
-                if (attempt >= METADATA_RETRIES)
-                    return;
-                this._timeout(METADATA_RETRY_MS, () => this._refreshMetadata(gen, attempt + 1));
-            });
+    /** Resolves to the reply of a Properties call on the active player, or null. */
+    async _getProperties(method, params, replyType) {
+        const proxy = this._proxy;
+        if (!proxy)
+            return null;
+        try {
+            return await proxy.g_connection.call(proxy.g_name, MPRIS_PATH, PROPS_IFACE, method,
+                params, new GLib.VariantType(replyType), Gio.DBusCallFlags.NONE, -1, this._cancellable);
+        } catch (e) {
+            if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                console.warn(`[spotify-topbar] ${method} failed: ${e.message}`);
+            return null;
+        }
     }
 
-    _timeout(ms, callback) {
-        const id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
-            this._sources.delete(id);
-            callback();
+    /** Query Metadata with GetAll, bypassing the proxy cache. */
+    async _refreshMetadata(attempt) {
+        const proxy = this._proxy;
+        const reply = await this._getProperties('GetAll',
+            new GLib.Variant('(s)', [PLAYER_IFACE]), '(a{sv})');
+        if (proxy !== this._proxy)
+            return;
+
+        const metadata = reply?.get_child_value(0).lookup_value('Metadata', null);
+        if (metadata && metadataComplete(metadata.deepUnpack())) {
+            proxy.set_cached_property('Metadata', metadata);
+            this.emit('changed', true);
+            return;
+        }
+        if (attempt >= METADATA_RETRIES)
+            return;
+
+        if (this._metadataRetryId)
+            GLib.Source.remove(this._metadataRetryId);
+        this._metadataRetryId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, METADATA_RETRY_MS, () => {
+            this._metadataRetryId = 0;
+            this._refreshMetadata(attempt + 1);
             return GLib.SOURCE_REMOVE;
         });
-        this._sources.add(id);
     }
-
-    // ── State ────────────────────────────────────────────────────────────────
 
     getState() {
         const proxy = this._proxy;
-        if (!this._active?.online || !proxy || !proxy.g_name_owner)
+        if (!this._active?.online || !proxy?.g_name_owner)
             return {active: false};
 
         const meta = unpackMetadata(proxy.Metadata);
@@ -279,36 +254,20 @@ export class MprisClient extends EventEmitter {
     }
 
     /** Resolves to the playback position in µs, or null if unknown. */
-    getPosition() {
-        const client = this._active;
-        if (!client || !this._proxy)
-            return Promise.resolve(null);
-        return new Promise(resolve => {
-            Gio.DBus.session.call(
-                client.busName, MPRIS_PATH, PROPS_IFACE, 'Get',
-                new GLib.Variant('(ss)', [PLAYER_IFACE, 'Position']),
-                new GLib.VariantType('(v)'),
-                Gio.DBusCallFlags.NONE, -1, this._cancellable,
-                (conn, res) => {
-                    try {
-                        resolve(Number(conn.call_finish(res).recursiveUnpack()[0]));
-                    } catch {
-                        resolve(null);
-                    }
-                });
-        });
+    async getPosition() {
+        const reply = await this._getProperties('Get',
+            new GLib.Variant('(ss)', [PLAYER_IFACE, 'Position']), '(v)');
+        return reply ? Number(reply.recursiveUnpack()[0]) : null;
     }
 
-    // ── Actions ──────────────────────────────────────────────────────────────
-
-    _call(method, ...args) {
-        const fn = this._proxy?.[`${method}Async`];
-        if (!fn)
+    async _call(method, ...args) {
+        if (!this._proxy)
             return;
-        fn.call(this._proxy, ...args).catch(e => {
-            if (!this._destroyed)
-                console.warn(`[spotify-topbar] ${method} failed: ${e.message}`);
-        });
+        try {
+            await this._proxy[`${method}Async`](...args);
+        } catch (e) {
+            console.warn(`[spotify-topbar] ${method} failed: ${e.message}`);
+        }
     }
 
     playPause() {
@@ -325,7 +284,7 @@ export class MprisClient extends EventEmitter {
 
     setPosition(trackId, positionUs) {
         // SetPosition requires an object path; old "spotify:" ids aren't one.
-        if (!trackId?.startsWith('/'))
+        if (!trackId.startsWith('/'))
             return;
         this._call('SetPosition', trackId, Math.max(0, Math.round(positionUs)));
     }
@@ -338,7 +297,8 @@ export class MprisClient extends EventEmitter {
     /** Change the player volume by delta (0..1 scale). */
     changeVolume(delta) {
         const proxy = this._proxy;
-        if (!proxy || typeof proxy.Volume !== 'number')
+        // Volume is null when the player does not expose it.
+        if (typeof proxy?.Volume !== 'number')
             return;
         proxy.Volume = Math.min(1, Math.max(0, proxy.Volume + delta));
     }
