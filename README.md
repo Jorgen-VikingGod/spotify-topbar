@@ -104,6 +104,14 @@ The run fails if the shell logs JS errors or Clutter/St warnings.
 - [spotify-controller](https://github.com/NarkAgni/spotify-controller) by NarkAgni was a reference for the inline controls and scroll-to-change-volume.
 - [floating-topbar](https://github.com/nilaymallikk/floating-topbar) was a reference for GNOME 51 extension structure.
 
+## Support
+
+If Spotify Topbar is useful to you, you can buy me a beer or a coffee:
+
+[buymeacoffee.com/jorgenvikinggod](https://buymeacoffee.com/jorgenvikinggod)
+
+Thanks for your support! 🍺☕
+
 ## License
 
 GPL-3.0-or-later, see [LICENSE](LICENSE).
